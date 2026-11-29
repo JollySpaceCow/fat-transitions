@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PxF_Distort: how it works</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<style>
+:root{--bg:#e8eef0;--panel:#f6f9fa;--ink:#14303a;--dim:#4f646c;--line:#c4d1d6;--acc:#c2185b;--acc2:#0a7d8c;color-scheme:light;
+  box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1c21;--panel:#172a31;--ink:#e3eef1;--dim:#93a9b1;--line:#2a4047;--acc:#ff6fa5;--acc2:#4cc4d3;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1c21;--panel:#172a31;--ink:#e3eef1;--dim:#93a9b1;--line:#2a4047;--acc:#ff6fa5;--acc2:#4cc4d3;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Atkinson Hyperlegible",system-ui,sans-serif;overflow-x:hidden}
+main{max-width:1500px;margin:0 auto;padding:20px 16px 48px}
+h1,h2,h3{font-family:"Bricolage Grotesque","Atkinson Hyperlegible",system-ui,sans-serif;line-height:1.15;margin:0}
+h1{font-size:clamp(28px,5vw,44px);font-weight:700;letter-spacing:-.01em}
+h2{font-size:22px;margin:36px 0 6px}
+h3{font-size:16px;margin:10px 0 4px}
+.lede{max-width:64ch;color:var(--dim);font-size:17px;margin:10px 0 18px}
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px 18px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.ctl label{display:grid;gap:4px;font-size:14px;color:var(--dim)}
+.ctl output{color:var(--ink);font-weight:700;float:right}
+input[type=range]{width:100%;accent-color:var(--acc)}
+select,button{font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+button{cursor:pointer}button[aria-pressed=true]{border-color:var(--acc);color:var(--acc);font-weight:700}
+.pipe{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-top:16px}
+.pipe figure{grid-column:span 2}
+.pipe figure:nth-child(n+4){grid-column:span 3}
+.ctl,.chart{max-width:1100px}
+@media (max-width:700px){.pipe{grid-template-columns:1fr}.pipe figure,.pipe figure:nth-child(n+4){grid-column:auto}}
+.pipe:not(.text) figcaption{display:none}
+.pipe:not(.text) figure{padding:6px}
+figure{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 8px 12px}
+canvas{display:block;width:100%;height:auto;border-radius:4px;background:#000}
+figcaption{font-size:14px;color:var(--dim);padding:0 4px}
+figcaption b{color:var(--ink)}
+.chart{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:10px}
+.chart p{margin:8px 0 2px;font-size:14px;color:var(--dim)}.chart p span{color:var(--ink);font-weight:700}
+.chart canvas{background:transparent;border-bottom:1px solid var(--line);border-radius:0}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px 28px;max-width:900px}
+.cols p{margin:2px 0 8px}
+.note{color:var(--dim);font-size:14px;max-width:70ch;margin-top:28px;border-left:3px solid var(--line);padding-left:12px}
+</style>
+</head>
+<body>
+<main>
+<p style="margin:0 0 10px;font-size:14px;"><a href="index.html" style="color:var(--acc2);font-weight:700;">← Back to the transitions</a></p>
+<h1>What PxF_Distort is actually doing</h1>
+<p class="lede">It looks at the <em>edges</em> of one image (the lens), turns those edges into arrows, and then drags the pixels of your picture along the arrows. Flat areas of the lens do nothing. Edges bend the picture, which is why it reads as glass. Play with the sliders and watch every stage change.</p>
+
+<div class="ctl">
+  <label>Lens shape
+    <select id="lens"><option value="shapes">Hard-edged glass shapes</option><option value="soft">Soft blob (no hard edge)</option></select></label>
+  <label><span>Amount <output id="oA"></output></span><input id="amount" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+  <label><span>Blur on the map <output id="oB"></output></span><input id="blur" type="range" min="0.5" max="12" step="0.1" value="3"></label>
+  <label><span>Scanline row <output id="oR"></output></span><input id="row" type="range" min="0" max="179" step="1" value="90"></label>
+  <div style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap"><button id="cmp" aria-pressed="false">Show original</button><button id="txt" aria-pressed="false">Show explanations</button></div>
+</div>
+
+<p style="font-size:14px;color:var(--dim);margin:8px 2px 0">Tip: hover over any slider or dropdown and press Backspace to reset it to its default.</p>
+<div class="pipe" id="pipe">
+  <figure><canvas id="c1" width="320" height="180"></canvas><figcaption><h3>1. Pick a channel</h3>One channel of the lens (alpha by default). Here it’s white shapes on transparent. Only its edges matter from now on.</figcaption></figure>
+  <figure><canvas id="c2" width="320" height="180"></canvas><figcaption><h3>2. Measure the slope</h3>Subtract a copy shifted 1 pixel: once sideways (red), once up and down (green). Flat areas become grey, which means zero. An edge gives a non-zero value, and its sign says which way the edge faces.</figcaption></figure>
+  <figure><canvas id="c3" width="320" height="180"></canvas><figcaption><h3>3. Blur the slope</h3>A 1-pixel edge is a skinny line. Blurring spreads it into a wide, smooth band so the push is gentle rather than tearing the image. (Contrast boosted here so you can see it.)</figcaption></figure>
+  <figure><canvas id="c4" width="320" height="180"></canvas><figcaption><h3>4. Scale to a push</h3>Multiply by the amount. Each value now means “how many pixels to move”. Each dotted line points to where a pixel will grab its colour from, and the dots stream back along it to the pixel. (Lines drawn 3× longer than real, and only the strongest are shown.)</figcaption></figure>
+  <figure><canvas id="c5" width="320" height="180"></canvas><figcaption><h3>5. Distort</h3>Every pixel copies the colour from where its arrow points. No arrow, no change.</figcaption></figure>
+</div>
+
+<h2>One row, in numbers</h2>
+<p class="lede" style="margin-top:0">This is the same maths along the single row marked by the line in picture 1. Drag the row slider. Where the lens is flat, the slope is zero and nothing moves. At the left edge of a shape the push goes one way, and at the right edge it goes the other. Opposite pushes on opposite sides is what makes a rim look like a lens.</p>
+<div class="chart">
+  <p>Lens value along the row</p><canvas id="r1" width="640" height="64"></canvas>
+  <p>Raw slope (one pixel apart): spikes at edges, zero elsewhere</p><canvas id="r2" width="640" height="64"></canvas>
+  <p>Push in pixels, after blur and amount: <span id="pk"></span></p><canvas id="r3" width="640" height="64"></canvas>
+</div>
+
+<h2>What the knobs do</h2>
+<div class="cols">
+  <div><h3>amount</h3><p>A straight multiplier on the arrows. Double it and every pixel moves twice as far. It never changes <em>where</em> the distortion happens.</p></div>
+  <div><h3>blurLens</h3><p>Changes how wide the distorted band is around each edge. Low is a sharp, busy rim. High is a soft wobble. The gizmo also boosts the strength a little as you blur so the effect doesn’t fade away.</p></div>
+  <div><h3>lensChannel and the lens itself</h3><p>Any channel can be the map. Try the soft blob: with no hard edges the slope is gentle everywhere, so you get a broad bulge instead of a glass rim.</p></div>
+  <div><h3>mask, wrap, mix, filter</h3><p>Not shown here. The mask fades the effect, wrap mirrors the frame so strong pushes don’t pull in black, mix dissolves back to the original, and filter sets how smoothly pixels are sampled.</p></div>
+</div>
+
+<p class="note">This is a simplified teaching model: a 320 × 180 picture, no filter choice, no mask, no wrap, and no Nuke-exact scaling. In the real node, the blur size and the push both scale with image width, so the same settings look the same at any resolution. For numbers that match the gizmo, use your 1:1 file. Based on PxF_Distort 2.1.1 by Xavier Bourque, pixelfudger.com.</p>
+</main>
+
+<script>
+'use strict';
+const W=320,H=180,N=W*H,$=id=>document.getElementById(id);
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
+
+function makeImg(){
+  const c=mk(W,H),g=c.getContext('2d'),gr=g.createLinearGradient(0,0,W,H);
+  gr.addColorStop(0,'#e0622a');gr.addColorStop(.5,'#f3bd45');gr.addColorStop(1,'#2b93a3');
+  g.fillStyle=gr;g.fillRect(0,0,W,H);g.strokeStyle='rgba(255,255,255,.85)';g.lineWidth=1.5;
+  for(let x=0;x<=W;x+=16){g.beginPath();g.moveTo(x,0);g.lineTo(x,H);g.stroke()}
+  for(let y=0;y<=H;y+=16){g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke()}
+  g.fillStyle='#10151c';g.font='900 42px system-ui,sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText('PIXELFUDGER',W/2,H*.2);
+  g.fillStyle='#fff';g.font='800 28px system-ui,sans-serif';g.fillText('Glass test 0123',W/2,H*.85);
+  return g.getImageData(0,0,W,H).data;
+}
+function makeLens(kind){
+  const c=mk(W,H),g=c.getContext('2d');
+  if(kind==='soft'){const r=g.createRadialGradient(W*.5,H*.5,0,W*.5,H*.5,H*.45);r.addColorStop(0,'rgba(255,255,255,1)');r.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=r;g.fillRect(0,0,W,H)}
+  else{g.fillStyle='#fff';g.beginPath();g.arc(W*.27,H*.5,H*.27,0,7);g.fill();g.beginPath();g.roundRect(W*.5,H*.3,W*.38,H*.2,H*.1);g.fill();
+    g.font='900 54px system-ui,sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText('G',W*.69,H*.72)}
+  const d=g.getImageData(0,0,W,H).data,s=new Float32Array(N);for(let i=0;i<N;i++)s[i]=d[i*4+3]/255;return s;
+}
+function gblur(src,sig,horiz){
+  const r=Math.ceil(3*sig),k=new Float32Array(2*r+1);let t=0;
+  for(let i=-r;i<=r;i++){k[i+r]=Math.exp(-.5*i*i/(sig*sig));t+=k[i+r]}
+  const out=new Float32Array(N);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    let a=0;
+    for(let j=-r;j<=r;j++){const xx=horiz?x+j:x,yy=horiz?y:y+j;if(xx>=0&&xx<W&&yy>=0&&yy<H)a+=k[j+r]*src[yy*W+xx]}
+    out[y*W+x]=a/t;
+  }
+  return out;
+}
+const IMG=makeImg();let lensKind='shapes',S=makeLens(lensKind),showOrig=false,M={};
+
+function compute(){
+  const amount=+$('amount').value,sig=+$('blur').value;
+  const dx=new Float32Array(N),dy=new Float32Array(N);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const i=y*W+x;dx[i]=S[i]-(x>0?S[i-1]:0);dy[i]=S[i]-(y<H-1?S[i+W]:0); // y-up: "below" is the next row down
+  }
+  const bx=gblur(gblur(dx,sig,true),sig,false),by=gblur(gblur(dy,sig,true),sig,false);
+  const k=amount*90*Math.pow(sig,.395),ux=new Float32Array(N),uy=new Float32Array(N);
+  let mx=1e-6;for(let i=0;i<N;i++){ux[i]=bx[i]*k;uy[i]=by[i]*k;mx=Math.max(mx,Math.abs(bx[i]),Math.abs(by[i]))}
+  const res=new Uint8ClampedArray(N*4),px=(x,y)=>{x=Math.min(W-1,Math.max(0,x));y=Math.min(H-1,Math.max(0,y));return(y*W+x)*4};
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const i=y*W+x,o=i*4;
+    if(ux[i]===0&&uy[i]===0){for(let c=0;c<4;c++)res[o+c]=IMG[o+c];continue}
+    const fx=x+ux[i],fy=y-uy[i],x0=Math.floor(fx),y0=Math.floor(fy),tx=fx-x0,ty=fy-y0;
+    const a=px(x0,y0),b=px(x0+1,y0),c2=px(x0,y0+1),d=px(x0+1,y0+1);
+    for(let c=0;c<4;c++)res[o+c]=(IMG[a+c]*(1-tx)+IMG[b+c]*tx)*(1-ty)+(IMG[c2+c]*(1-tx)+IMG[d+c]*tx)*ty;
+  }
+  M={dx,dy,bx,by,ux,uy,res,mx};
+}
+function put(id,fn){
+  const c=$(id),g=c.getContext('2d'),im=g.createImageData(W,H);
+  for(let i=0;i<N;i++){const[r,gg,b]=fn(i);im.data.set([r,gg,b,255],i*4)}
+  g.putImageData(im,0,0);return g;
+}
+function render(){
+  const{dx,dy,bx,by,ux,uy,res,mx}=M,row=+$('row').value;
+  $('oA').textContent=(+$('amount').value).toFixed(2);$('oB').textContent=(+$('blur').value).toFixed(1)+' px';$('oR').textContent=row;
+  let g=put('c1',i=>{const v=S[i]*255;return[v,v,v]});
+  g.strokeStyle=css('--acc');g.lineWidth=2;g.beginPath();g.moveTo(0,row+.5);g.lineTo(W,row+.5);g.stroke();
+  put('c2',i=>[128+dx[i]*127,128+dy[i]*127,128]);
+  const gain=127/mx;put('c3',i=>[128+bx[i]*gain,128+by[i]*gain,128]);
+  g=put('c4',i=>{const v=S[i]*90+20;return[v,v,v]});
+  bg4=g.getImageData(0,0,W,H);arrowMax=1e-6;for(let i=0;i<N;i++)arrowMax=Math.max(arrowMax,Math.hypot(ux[i],uy[i]));
+  const cand=[];for(let y=4;y<H;y+=4)for(let x=4;x<W;x+=4){const m=Math.hypot(ux[y*W+x],uy[y*W+x]);if(m>=arrowMax*.35)cand.push([m,x,y])} // only the strongest pushes
+  cand.sort((a,b)=>b[0]-a[0]);arrows=[];
+  for(const[,x,y]of cand){
+    if(arrows.some(a=>Math.hypot(a[0]-x,a[1]-y)<13))continue; // strongest first; keep arrows apart so tight spots stay calm
+    let sx=0,sy=0;for(let j=-2;j<=2;j++)for(let k=-2;k<=2;k++){const q=(y+j)*W+x+k;sx+=ux[q];sy+=uy[q]} // average the push around the point
+    arrows.push([x,y,sx/25,sy/25]);
+  }
+  drawArrows(performance.now());
+  const c5=$('c5').getContext('2d'),im=c5.createImageData(W,H);im.data.set(showOrig?IMG:res);c5.putImageData(im,0,0);
+  band('r1',S,row,0,1,false);band('r2',dx,row,-1,1,true);
+  let m=1e-6;for(let x=0;x<W;x++)m=Math.max(m,Math.abs(ux[row*W+x]));
+  $('pk').textContent='±'+m.toFixed(1)+' px at the tallest peak';band('r3',ux,row,-m,m,true);
+}
+function band(id,arr,row,lo,hi,zero){
+  const c=$(id),g=c.getContext('2d'),w=c.width,h=c.height;g.clearRect(0,0,w,h);
+  const Y=v=>h-4-(v-lo)/(hi-lo)*(h-8);
+  if(zero){g.strokeStyle=css('--line');g.setLineDash([4,4]);g.beginPath();g.moveTo(0,Y(0));g.lineTo(w,Y(0));g.stroke();g.setLineDash([])}
+  g.strokeStyle=id==='r1'?css('--ink'):id==='r2'?css('--acc2'):css('--acc');g.lineWidth=2;g.beginPath();
+  for(let x=0;x<W;x++){const px=x/(W-1)*w,py=Y(arr[row*W+x]);x?g.lineTo(px,py):g.moveTo(px,py)}
+  g.stroke();
+}
+let bg4=null,arrowMax=1,arrows=[];const still=matchMedia('(prefers-reduced-motion: reduce)');
+function drawArrows(now){
+  if(!bg4)return;const g=$('c4').getContext('2d'),{ux,uy}=M,acc=css('--acc');
+  g.putImageData(bg4,0,0);g.lineWidth=2;g.lineCap='round';g.setLineDash([.1,6]);
+  const hx=parseInt(acc.slice(1),16),c=a=>`rgba(${hx>>16},${hx>>8&255},${hx&255},${a})`;
+  for(const[x,y,mx,my]of arrows){
+    const vx=mx*3,vy=-my*3,gr=g.createLinearGradient(x,y,x+vx,y+vy);
+    gr.addColorStop(0,c(0));gr.addColorStop(.3,c(.85));gr.addColorStop(.7,c(.85));gr.addColorStop(1,c(0)); // soft ends, no popping
+    g.strokeStyle=gr;g.lineDashOffset=still.matches?0:now/55; // a growing offset slides the dots toward the path start (the pixel)
+    g.beginPath();g.moveTo(x,y);g.lineTo(x+vx,y+vy);g.stroke();
+  }
+  g.setLineDash([]);
+}
+function tick(now){drawArrows(now);if(!still.matches)requestAnimationFrame(tick)}
+still.addEventListener('change',()=>requestAnimationFrame(tick));
+requestAnimationFrame(tick);
+function all(){compute();render()}
+$('lens').oninput=e=>{lensKind=e.target.value;S=makeLens(lensKind);all()};
+$('amount').oninput=$('blur').oninput=all;$('row').oninput=render;
+$('cmp').onclick=e=>{showOrig=!showOrig;e.target.setAttribute('aria-pressed',showOrig);e.target.textContent=showOrig?'Show result':'Show original';render()};
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',render);
+$('txt').onclick=e=>{const on=$('pipe').classList.toggle('text');e.target.setAttribute('aria-pressed',on);e.target.textContent=on?'Hide explanations':'Show explanations'};
+let hot=null;
+document.querySelectorAll('.ctl label').forEach(l=>{
+  const el=l.querySelector('input,select');
+  l.addEventListener('pointerenter',()=>hot=el);l.addEventListener('pointerleave',()=>{if(hot===el)hot=null});
+});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Backspace'||!hot)return;
+  e.preventDefault(); // stops some browsers treating Backspace as "go back"
+  hot.value=hot.tagName==='SELECT'?(hot.querySelector('option[selected]')||hot.options[0]).value:hot.defaultValue;
+  hot.dispatchEvent(new Event('input',{bubbles:true}));
+});
+all();
+</script>
+</body>
+</html>
