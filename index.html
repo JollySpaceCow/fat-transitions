@@ -780,6 +780,7 @@
     bulletHoles:  () => 5.0 / (sv('bhSpeed', 100) / 100),
     paperSwirl:   () => (document.querySelector('.pswstyle.pswstyle-active[data-mode="2"]') ? 2.5 : 2.3) / (sv('pswSpeed', 100) / 100),
     caustics:     () => 4.2 / (sv('cauSpeed', 100) / 100),
+    obamify:      () => 6.0 / (sv('ob0Speed', 100) / 100),
     pxfDistort:   () => (PXMODES.find(x => x.id === glMode('pxmode')) || PXMODES[0]).base / (sv('px0Speed', 100) / 100),
   };
   const cardOf = k => { const b = document.getElementById(TRANSITIONS[k].playBtnId); return b && (b.closest('.tsec') || b.parentElement.parentElement); };
@@ -5911,7 +5912,8 @@ PXM.forEach((m, i) => {
     '<div style="display:flex;align-items:center;gap:10px;"><span style="font-size:10px;color:var(--color-text-tertiary);width:78px;text-align:right;">Key from</span>' +
     '<select id="' + m.pre + 'Key" style="font-size:12px;padding:3px 6px;width:120px;"><option value="0" selected>Luma</option><option value="1">Saturation</option><option value="2">Colour</option><option value="3">Difference (A vs B)</option></select>' +
     '<input type="color" id="' + m.pre + 'Col" value="#ff8a2a" title="Colour to key on" style="width:34px;height:24px;padding:0;border:none;background:none;">' +
-    '<label style="font-size:11px;color:var(--color-text-secondary);display:flex;align-items:center;gap:4px;"><input type="checkbox" id="' + m.pre + 'Inv"> Invert</label></div></div></div>';
+    '<label style="font-size:11px;color:var(--color-text-secondary);display:flex;align-items:center;gap:4px;"><input type="checkbox" id="' + m.pre + 'Inv"> Invert</label></div></div>' +
+    '<p style="text-align:center;margin:14px 0 0;font-size:11px;"><a href="https://www.claudeusercontent.com/pxf-distort-how-it-works.html" target="_blank" rel="noopener" style="color:var(--color-text-secondary);">How does PxF Distort work? ↗</a></p></div>';
   document.getElementById('status').insertAdjacentHTML('beforebegin', html);
   m.ctx = document.getElementById('c' + m.n).getContext('2d');
   const setV = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input')); };
@@ -6135,6 +6137,244 @@ function pxThumb(w, h) {                                 // one frame from the r
 }
 
 // ══════════════════════════════════════════════════════════════════════════
+// OBAMIFY · VORONOI SHUFFLE
+// ─────────────────────────────────────────────────────────────────────────
+// Picture A is cut into a grid of coloured cells. A matching step decides which cell of A should end up where in B's picture (similar colours,
+// and not too far to travel). Then the cells swarm there as a little physics crowd (they shove each other, copy their neighbours' speed and are
+// pulled harder and harder towards home), drawn as a Voronoi diagram so the crowd stays one solid sheet of colour.
+// Idea and the crowd physics: "obamify" by Spu7Nix (MIT licence), re-done here for any A → B. Matching = obamify's swap search, run in JS.
+// ══════════════════════════════════════════════════════════════════════════
+const OBM = [{ key: 'obamify', title: 'OBAMIFY VORONOI SHUFFLE', pre: 'ob0', note: 'A’s cells swarm into B' }];
+OBM.forEach((m, i) => {
+  m.n = 20 + i; m.srcC = mkc(RW, RH); m.dstC = mkc(RW, RH); m.recC = mkc(RW, RH); m.recCtx = m.recC.getContext('2d');
+  const row = (id, label, min, max, step, val, unit) => '<div style="display:flex;align-items:center;gap:10px;"><span style="font-size:10px;color:var(--color-text-tertiary);width:92px;text-align:right;">' + label + '</span><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + val + '" style="width:180px;"><span id="' + id + 'Val" data-unit="' + unit + '" style="font-size:11px;color:var(--color-text-secondary);min-width:44px;">' + val + unit + '</span></div>';
+  const sel = (id, label, opts, dflt) => '<div style="display:flex;align-items:center;gap:10px;"><span style="font-size:10px;color:var(--color-text-tertiary);width:92px;text-align:right;">' + label + '</span><select id="' + id + '" style="font-size:12px;padding:3px 6px;width:180px;">' + opts.map(o => '<option value="' + o[0] + '"' + (o[0] === dflt ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>';
+  const html = '<div style="margin-bottom:14px;"><p style="font-size:11px;font-weight:500;letter-spacing:.1em;color:var(--color-text-secondary);text-align:center;margin:0 0 6px;">' + m.title + '</p>' +
+    '<canvas id="c' + m.n + '" width="3840" height="2160" style="display:block;width:100%;height:auto;border-radius:8px;border:.5px solid var(--color-border-tertiary);"></canvas>' +
+    '<div style="display:flex;gap:8px;justify-content:center;margin-top:8px;"><button id="btn' + m.n + 'p" style="font-size:12px;padding:7px 20px;">▶ Play</button><button id="btn' + m.n + 'r" style="font-size:12px;padding:7px 20px;border-color:#e05555;color:#e05555;">⏺ Record 1080p</button></div>' +
+    '<div style="display:flex;flex-direction:column;gap:6px;align-items:center;margin-top:10px;">' +
+    row(m.pre + 'Speed', 'Speed', 40, 200, 1, 100, '%') +
+    sel(m.pre + 'Cells', 'Cells across', [[48, '48 · chunky'], [64, '64'], [96, '96 · default'], [128, '128 · fine'], [720, '720 · very fine (clumps)'], [1080, '1080 · pixel-level (clumps)']], '96') +
+    row(m.pre + 'Prox', 'Stay close', 0, 40, 1, 9, '') +
+    sel(m.pre + 'Qual', 'Matching', [[16, 'Fast'], [48, 'Normal'], [128, 'Best (slower to start)']], '48') +
+    row(m.pre + 'Settle', 'Settle to real B', 0, 100, 1, 100, '%') +
+    '</div>' +
+    '<p style="text-align:center;margin:14px 0 0;font-size:10px;color:var(--color-text-tertiary);">Works best when A and B share a layout (face to face, horizon to horizon). Try lining up the eyes.</p></div>';
+  document.getElementById('status').insertAdjacentHTML('beforebegin', html);
+  m.ctx = document.getElementById('c' + m.n).getContext('2d');
+  document.querySelectorAll('[id^="' + m.pre + '"][data-unit]').forEach(sp => { const sl = document.getElementById(sp.id.slice(0, -3)); const up = () => { sp.textContent = (+sl.value) + sp.dataset.unit; }; sl.addEventListener('input', up); up(); });
+});
+
+const OB = { gl: null, cv: null, ok: null, pg: null, cache: [] };
+const OB_BASE_SECS = 6.0, OB_K = 0.34;                   // OB_K: how quickly the pull towards home builds (see Sim.step)
+function obSample(src, NX, NY) {                         // A or B shrunk to one colour per cell: halve repeatedly, so every source pixel counts
+  let c = src;
+  while (c.width / 2 >= NX * 1.5 && c.height / 2 >= NY * 1.5) {
+    const t = document.createElement('canvas'); t.width = Math.ceil(c.width / 2); t.height = Math.ceil(c.height / 2);
+    const g = t.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, t.width, t.height); c = t;
+  }
+  const f = document.createElement('canvas'); f.width = NX; f.height = NY; const g = f.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, NX, NY); return g.getImageData(0, 0, NX, NY).data;
+}
+function obAssign(colA, colB, NX, NY, prox, perPx) {     // obamify's swap search: assign[target cell] = which cell of A goes there
+  const n = NX * NY, assign = new Int32Array(n), cost = new Float64Array(n), px = new Float64Array(n);
+  let sd = 12345; const rnd = () => { sd |= 0; sd = sd + 0x6D2B79F5 | 0; let t = Math.imul(sd ^ sd >>> 15, 1 | sd); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const scl = 128 / NX, pw = prox;
+  const H = (s, q) => {                                  // how bad it is to put A's cell s at target cell q
+    const sx = s % NX, sy = (s / NX) | 0, qx = q % NX, qy = (q / NX) | 0;
+    const d2 = ((sx - qx) * (sx - qx) + (sy - qy) * (sy - qy)) * scl * scl;
+    const dr = colA[s * 4] - colB[q * 4], dg = colA[s * 4 + 1] - colB[q * 4 + 1], db = colA[s * 4 + 2] - colB[q * 4 + 2], da = (colA[s * 4 + 3] - colB[q * 4 + 3]);
+    const c = (dr * dr + dg * dg + db * db + da * da * .5) * 255, sp = d2 * pw;
+    return c + sp * sp;
+  };
+  for (let q = 0; q < n; q++) { assign[q] = q; cost[q] = H(q, q); }
+  let maxD = Math.max(NX, NY), stable = 0;
+  for (let gen = 0; gen < 400; gen++) {
+    let swaps = 0;
+    for (let k = 0, K = perPx * n; k < K; k++) {
+      const a = (rnd() * n) | 0, ax = a % NX, ay = (a / NX) | 0;
+      const bx = Math.min(NX - 1, Math.max(0, ax + Math.round((rnd() * 2 - 1) * maxD))), by = Math.min(NY - 1, Math.max(0, ay + Math.round((rnd() * 2 - 1) * maxD))), b = by * NX + bx;
+      if (a === b) continue;
+      const na = H(assign[b], a), nb = H(assign[a], b);
+      if (cost[a] + cost[b] - na - nb > 0) { const t = assign[a]; assign[a] = assign[b]; assign[b] = t; cost[a] = na; cost[b] = nb; swaps++; }
+    }
+    if (maxD <= 2) { stable++; if (swaps < n * .002 || stable > 10) break; }
+    maxD = Math.max(2, Math.floor(maxD * .975));
+  }
+  return assign;
+}
+function obGetAssign(srcC, dstC, NX, NY, prox, perPx) {  // cached: playing again with the same pictures and settings costs nothing
+  const colA = obSample(srcC, NX, NY), colB = obSample(dstC, NX, NY);
+  let h = 0; for (let i = 0; i < colA.length; i += 7) h = (h * 31 + colA[i] * 3 + colB[i]) | 0;
+  const key = [NX, NY, prox, perPx, h].join('|'), hit = OB.cache.find(c => c.key === key);
+  if (hit) return hit;
+  const r = { key, colA, colB, assign: obAssign(colA, colB, NX, NY, prox, perPx) }; OB.cache.unshift(r); OB.cache.length = Math.min(OB.cache.length, 4); return r;
+}
+function obSim(NX, NY, assign, dur) {                    // obamify's crowd, in units of one cell
+  const n = NX * NY, S = { NX, NY, n, steps: 0, k: OB_K * OB_BASE_SECS / dur };
+  S.x = new Float32Array(n); S.y = new Float32Array(n); S.vx = new Float32Array(n); S.vy = new Float32Array(n); S.ax = new Float32Array(n); S.ay = new Float32Array(n);
+  S.dx = new Float32Array(n); S.dy = new Float32Array(n); S.head = new Int32Array(n); S.next = new Int32Array(n);
+  for (let q = 0; q < n; q++) { const s = assign[q]; S.x[s] = s % NX + .5; S.y[s] = ((s / NX) | 0) + .5; S.dx[s] = q % NX + .5; S.dy[s] = ((q / NX) | 0) + .5; }
+  S.sx = S.x.slice(); S.sy = S.y.slice();
+  S.step = () => {
+    const { x, y, vx, vy, ax, ay, dx, dy, head, next } = S, PS = .95, MAXV = 1.0, el = S.steps / 60 * S.k, factor = Math.min(el * el * el, 1000);
+    head.fill(-1);
+    for (let i = 0; i < n; i++) { const b = Math.min(NY - 1, Math.max(0, Math.floor(y[i]))) * NX + Math.min(NX - 1, Math.max(0, Math.floor(x[i]))); next[i] = head[b]; head[b] = i; }
+    for (let i = 0; i < n; i++) {
+      let fx = 0, fy = 0; const w = PS * .5;
+      if (x[i] < w) fx += (w - x[i]) / w; else if (x[i] > NX - w) fx -= (x[i] - (NX - w)) / w;
+      if (y[i] < w) fy += (w - y[i]) / w; else if (y[i] > NY - w) fy -= (y[i] - (NY - w)) / w;
+      const ddx = dx[i] - x[i], ddy = dy[i] - y[i], dd = Math.hypot(ddx, ddy);
+      fx += ddx * dd * factor / NX; fy += ddy * dd * factor / NX;                      // pulled home, ever harder, and harder the further away
+      const col = Math.floor(x[i]), rw = Math.floor(y[i]); let avx = 0, avy = 0, cnt = 0;
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+        const cc = col + ox, rr = rw + oy; if (cc < 0 || rr < 0 || cc >= NX || rr >= NY) continue;
+        for (let j = head[rr * NX + cc]; j >= 0; j = next[j]) {
+          if (j === i) continue;
+          const ex = x[j] - x[i], ey = y[j] - y[i], dist = Math.hypot(ex, ey);
+          if (dist > 0 && dist < PS) { const wt = (1 / dist) * (PS - dist) / PS; fx -= ex * wt * .2; fy -= ey * wt * .2; avx += vx[j] * wt; avy += vy[j] * wt; cnt += wt; }   // shove (obamify nets 20% of it) and copy neighbours' speed
+          else if (dist === 0) { fx += ((i * 7919 % 13) / 13 - .5) * .1; fy += ((i * 104729 % 17) / 17 - .5) * .1; }
+        }
+      }
+      if (cnt > 0) { fx += (avx / cnt - vx[i]) * .8; fy += (avy / cnt - vy[i]) * .8; }
+      ax[i] = fx; ay[i] = fy;
+    }
+    for (let i = 0; i < n; i++) {
+      vx[i] = (vx[i] + ax[i]) * .97; vy[i] = (vy[i] + ay[i]) * .97;
+      x[i] += Math.max(-MAXV, Math.min(MAXV, vx[i])); y[i] += Math.max(-MAXV, Math.min(MAXV, vy[i]));
+    }
+    S.steps++;
+  };
+  S.reset = () => { S.x.set(S.sx); S.y.set(S.sy); S.vx.fill(0); S.vy.fill(0); S.ax.fill(0); S.ay.fill(0); S.steps = 0; };
+  S.to = target => { if (target < S.steps) S.reset(); while (S.steps < target) S.step(); };
+  return S;
+}
+const OB_VS = `#version 300 es
+precision highp float;
+in vec2 aPos, aDst; in vec4 aA, aB;
+uniform vec2 uRes, uCell; uniform float uR, uSettle, uMixT;
+flat out vec4 vCol; out vec2 vLocal;
+void main(){
+  vec2 c = vec2(float(gl_VertexID & 1) * 2. - 1., float((gl_VertexID >> 1) & 1) * 2. - 1.);
+  vec2 P = (aPos + c * uR) * uCell;
+  gl_Position = vec4(P.x / uRes.x * 2. - 1., 1. - P.y / uRes.y * 2., 0., 1.);
+  float arrive = smoothstep(2.5, .4, length(aDst - aPos));        // each cell turns B-coloured as it lands
+  vec4 col = mix(aA, aB, uSettle * arrive * uMixT);
+  vCol = vec4(col.rgb * col.a, col.a); vLocal = c * uR;
+}`;
+const OB_FS = `#version 300 es
+precision highp float;
+flat in vec4 vCol; in vec2 vLocal; uniform float uR; out vec4 o;
+void main(){
+  float d = length(vLocal); if (d > uR) discard;
+  gl_FragDepth = d / uR; o = vCol;
+}`;
+function obInit() {
+  if (OB.ok !== null) return OB.ok;
+  try {
+    const cv = document.createElement('canvas'); cv.width = RW; cv.height = RH;
+    const gl = cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: true, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL 2 is not available');
+    const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(o)); return o; };
+    const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, OB_VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, OB_FS)); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
+    p.u = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const nm = gl.getActiveUniform(p, i).name; p.u[nm] = gl.getUniformLocation(p, nm); }
+    p.a = {}; ['aPos', 'aDst', 'aA', 'aB'].forEach(k => { p.a[k] = gl.getAttribLocation(p, k); });
+    OB.gl = gl; OB.cv = cv; OB.pg = p; OB.vao = gl.createVertexArray(); OB.buf = {}; OB.ok = true;
+    cv.addEventListener('webglcontextlost', e => { e.preventDefault(); OB.ok = null; });
+  } catch (e) { OB.ok = false; reportProblem('Obamify needs WebGL 2: ' + (e.message || e), 'error'); }
+  return OB.ok;
+}
+function obPrepare(force) {                              // read the controls, match the cells, build the crowd and the GPU buffers
+  const m = OBM[0], gl = OB.gl, pre = m.pre, sl = (s, d) => glSl(pre + s, d);
+  const NX = +(document.getElementById(pre + 'Cells') || { value: 96 }).value, k = NX > 128 ? Math.ceil(NX / 128) : 1;   // above 128 across, the crowd is simulated in clumps of k × k cells (a full per-cell crowd is too slow in a browser)
+  const NY = k * Math.max(8, Math.round(NX * RH / RW / k)), NXc = NX / k, NYc = NY / k;
+  const perPx = +(document.getElementById(pre + 'Qual') || { value: 48 }).value, prox = sl('Prox', 9);
+  const r = obGetAssign(m.srcC, m.dstC, NXc, NYc, prox, force ? force.perPx : perPx);              // the match itself is always at ≤128 across
+  const P = { NX, NY, k, settle: sl('Settle', 100) / 100, dur: OB_BASE_SECS / (sl('Speed', 100) / 100) };
+  P.S = obSim(NXc, NYc, r.assign, P.dur); const nc = P.S.n, n = nc * k * k; P.n = n;
+  const A = new Float32Array(n * 4), B = new Float32Array(n * 4), dst = new Float32Array(n * 2);
+  const colA = k > 1 ? obSample(m.srcC, NX, NY) : r.colA, colB = k > 1 ? obSample(m.dstC, NX, NY) : r.colB;
+  P.cs = new Int32Array(n); P.ox = new Float32Array(n); P.oy = new Float32Array(n); P.jit = new Float32Array(n);
+  const inv = new Int32Array(nc); for (let q = 0; q < nc; q++) inv[r.assign[q]] = q;                 // where each source clump goes
+  let mr = 0, mg = 0, mb = 0, ma = 0, i = 0;
+  for (let s = 0; s < nc; s++) {
+    const sx = s % NXc, sy = (s / NXc) | 0, q = inv[s], qx = q % NXc, qy = (q / NXc) | 0;
+    for (let oy = 0; oy < k; oy++) for (let ox = 0; ox < k; ox++, i++) {
+      const fs = (sy * k + oy) * NX + sx * k + ox, fq = (qy * k + oy) * NX + qx * k + ox;
+      for (let c = 0; c < 4; c++) { A[i * 4 + c] = colA[fs * 4 + c] / 255; B[i * 4 + c] = colB[fq * 4 + c] / 255; }
+      dst[i * 2] = (qx * k + ox) + .5; dst[i * 2 + 1] = (qy * k + oy) + .5;
+      P.cs[i] = s; P.ox[i] = ox + .5 - k / 2; P.oy[i] = oy + .5 - k / 2; P.jit[i] = Math.sin(i * 12.9898) * .5 + .5;
+      mr += A[i * 4]; mg += A[i * 4 + 1]; mb += A[i * 4 + 2]; ma += A[i * 4 + 3];
+    }
+  }
+  P.bg = [mr / n, mg / n, mb / n, ma / n];
+  const pg = OB.pg; gl.bindVertexArray(OB.vao);
+  const up = (name, data, size, loc, usage) => { const b = OB.buf[name] || (OB.buf[name] = gl.createBuffer()); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, usage); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(loc, 1); };
+  up('pos', new Float32Array(n * 2), 2, pg.a.aPos, gl.DYNAMIC_DRAW); up('dst', dst, 2, pg.a.aDst, gl.STATIC_DRAW); up('a', A, 4, pg.a.aA, gl.STATIC_DRAW); up('b', B, 4, pg.a.aB, gl.STATIC_DRAW);
+  P.pos = new Float32Array(n * 2); P.dst = dst;
+  return P;
+}
+function obDraw(P, p) {
+  const gl = OB.gl, pg = OB.pg, S = P.S, n = P.n, k = P.k, e = (() => { const t = Math.min(1, Math.max(0, (p - .78) / .22)); return t * t * (3 - 2 * t); })();
+  S.to(Math.floor(p * P.dur * 60));
+  const pos = P.pos, dst = P.dst;
+  if (k === 1) for (let i = 0; i < n; i++) { pos[i * 2] = S.x[i] + (dst[i * 2] - S.x[i]) * e; pos[i * 2 + 1] = S.y[i] + (dst[i * 2 + 1] - S.y[i]) * e; }   // the last stretch is a guaranteed glide home
+  else for (let i = 0; i < n; i++) {                                                // clumps: each fine cell rides its clump, loosening a little while it travels
+    const c = P.cs[i], sp = Math.hypot(S.vx[c], S.vy[c]), loose = 1 + (P.jit[i] - .5) * 1.6 * Math.min(1, sp * 1.5) * (1 - e);
+    const x = S.x[c] * k + P.ox[i] * loose, y = S.y[c] * k + P.oy[i] * loose;
+    pos[i * 2] = x + (dst[i * 2] - x) * e; pos[i * 2 + 1] = y + (dst[i * 2 + 1] - y) * e;
+  }
+  gl.bindVertexArray(OB.vao); gl.bindBuffer(gl.ARRAY_BUFFER, OB.buf.pos); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos);
+  gl.useProgram(pg); gl.viewport(0, 0, RW, RH);
+  gl.uniform2f(pg.u.uRes, RW, RH); gl.uniform2f(pg.u.uCell, RW / P.NX, RH / P.NY); gl.uniform1f(pg.u.uR, 3.2); gl.uniform1f(pg.u.uSettle, P.settle); gl.uniform1f(pg.u.uMixT, (t => t * t * (3 - 2 * t))(Math.min(1, Math.max(0, (p - .55) / .4))));
+  gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true);
+  gl.clearColor(P.bg[0] * P.bg[3], P.bg[1] * P.bg[3], P.bg[2] * P.bg[3], P.bg[3]); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+}
+function runObm(onDone, only) {
+  const m = OBM[0];
+  if (!obInit()) { if (onDone) onDone(() => {}); return; }
+  const P = obPrepare(), ss = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const show = () => { m.ctx.clearRect(0, 0, W, H); m.ctx.drawImage(m.recC, 0, 0, W, H); };
+  const frame = p => {
+    obDraw(P, p); const g = m.recCtx; g.clearRect(0, 0, RW, RH);
+    if (p < .08) g.drawImage(m.srcC, 0, 0);                                         // fade in from the real picture A, so there is no jump to the blocky version
+    g.globalAlpha = ss(0, .06, p); g.drawImage(OB.cv, 0, 0);
+    if (P.settle > 0 && p > .9) { g.globalAlpha = ss(.9, 1, p) * P.settle; g.drawImage(m.dstC, 0, 0); }   // and out to the real picture B
+    g.globalAlpha = 1; show();
+  };
+  if (only != null) { frame(only); return; }
+  PLAYER.hooks.length = 0;
+  let el = 0, lastT = null;
+  function frm(ts) {
+    if (!lastT) lastT = ts;
+    el += Math.min((ts - lastT) / 1000, 0.05); lastT = ts;
+    if (el >= P.dur) {
+      m.recCtx.clearRect(0, 0, RW, RH); m.recCtx.drawImage(P.settle > 0 ? m.dstC : OB.cv, 0, 0); show();
+      const reset = () => { m.recCtx.clearRect(0, 0, RW, RH); m.recCtx.drawImage(m.srcC, 0, 0); show(); };
+      onDone ? onDone(reset) : setTimeout(reset, 1600);
+      return;
+    }
+    frame(el / P.dur); requestAnimationFrame(frm);
+  }
+  requestAnimationFrame(frm);
+}
+function obThumb(w, h) {                                 // gallery card: a mid-flight frame at a small cell count
+  if (!obInit()) return null;
+  const m = OBM[0], NX = 48, NY = 27, r = obGetAssign(m.srcC, m.dstC, NX, NY, 13, 24);
+  const P = { NX, NY, k: 1, n: NX * NY, settle: 1, dur: OB_BASE_SECS }, A = new Float32Array(NX * NY * 4), B = new Float32Array(NX * NY * 4);
+  P.S = obSim(NX, NY, r.assign, P.dur); const n = P.S.n; P.bg = [0, 0, 0, 1];
+  for (let q = 0; q < n; q++) { const s = r.assign[q]; for (let c = 0; c < 4; c++) { A[s * 4 + c] = r.colA[s * 4 + c] / 255; B[s * 4 + c] = r.colB[q * 4 + c] / 255; } }
+  const gl = OB.gl, pg = OB.pg, dst = new Float32Array(n * 2); for (let i = 0; i < n; i++) { dst[i * 2] = P.S.dx[i]; dst[i * 2 + 1] = P.S.dy[i]; }
+  gl.bindVertexArray(OB.vao);
+  const up = (name, data, size, loc) => { const b = OB.buf[name] || (OB.buf[name] = gl.createBuffer()); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(loc, 1); };
+  up('pos', new Float32Array(n * 2), 2, pg.a.aPos); up('dst', dst, 2, pg.a.aDst); up('a', A, 4, pg.a.aA); up('b', B, 4, pg.a.aB); P.pos = new Float32Array(n * 2); P.dst = dst;
+  obDraw(P, .5);
+  const c = obThumb.c || (obThumb.c = document.createElement('canvas')); c.width = w; c.height = h; const x = c.getContext('2d'); x.clearRect(0, 0, w, h); x.drawImage(OB.cv, 0, 0, w, h); return c;
+}
+
+// ══════════════════════════════════════════════════════════════════════════
 // SECTION 6 · TRANSITIONS REGISTRY
 // ─────────────────────────────────────────────────────────────────────────
 // Each entry describes one transition completely.
@@ -6318,6 +6558,15 @@ const TRANSITIONS = {
     recordFilename: 'pxf-distort',
     playBtnId:      'btn19p',
     recBtnId:       'btn19r',
+    padSecs:        0,
+    running:        false,
+  },
+  obamify: {
+    runFn:          runObm,
+    recCanvas:      OBM[0].recC,
+    recordFilename: 'obamify-voronoi',
+    playBtnId:      'btn20p',
+    recBtnId:       'btn20r',
     padSecs:        0,
     running:        false,
   },
@@ -7104,7 +7353,7 @@ const SCENES = [
   { key: 'frostGrow',        src: frz_srcC,    dst: frz_dstC,    rec: recC16, recCtx: recCtx16, ctx: ctx16 },
   { key: 'photonTorpedo',    src: pt_srcC,     dst: pt_dstC,     rec: recC17, recCtx: recCtx17, ctx: ctx17 },
   { key: 'bulletHoles',      src: bh_srcC,     dst: bh_dstC,     rec: recC18, recCtx: recCtx18, ctx: ctx18, resetT: true },
-].concat(PXM.map(m => ({ key: m.key, src: m.srcC, dst: m.dstC, rec: m.recC, recCtx: m.recCtx, ctx: m.ctx, defA: drawPxA, defB: drawPxB })));
+].concat(PXM.map(m => ({ key: m.key, src: m.srcC, dst: m.dstC, rec: m.recC, recCtx: m.recCtx, ctx: m.ctx, defA: drawPxA, defB: drawPxB }))).concat(OBM.map(m => ({ key: m.key, src: m.srcC, dst: m.dstC, rec: m.recC, recCtx: m.recCtx, ctx: m.ctx, defA: drawPxA, defB: drawPxB })));
 // Splash and Solidify keep their own screen-size (W×H) scenes: milk→butter and trimmings→tallow.
 const SCREEN_SRC = [milkC, trimC], SCREEN_DST = [butC, talC];
 const ALL_SRC = SCREEN_SRC.concat(SCENES.map(c => c.src));
@@ -7440,11 +7689,11 @@ document.getElementById('alphaWarnClose').addEventListener('click', () => {
 // every transition's own markup, canvas and buttons are untouched.
 // ══════════════════════════════════════════════════════════════════════════
 (function initGallery() {
-  const KEYS  = ['splash','solidify','bubbles','particles','tileDrop','coneRefraction','pagePeel','crumble','cubeAssembly','rippleRefraction','caustics','glassOrb','liquidChrome','paperSwirl','emberBurn','frostGrow','photonTorpedo','bulletHoles','pxfDistort'];
-  const SLUGS = ['milk-butter','trimmings-tallow','bubbles','particles','tile-drop','cone-refraction','page-peel','crumble','cube-assembly','ripple-refraction','caustics','glass-orb','crystal-clear-water','paper-swirl','heat-shimmer-ember','frost-growth','photon-torpedo','bullet-holes','pxf-distort'];
+  const KEYS  = ['splash','solidify','bubbles','particles','tileDrop','coneRefraction','pagePeel','crumble','cubeAssembly','rippleRefraction','caustics','glassOrb','liquidChrome','paperSwirl','emberBurn','frostGrow','photonTorpedo','bulletHoles','pxfDistort','obamify'];
+  const SLUGS = ['milk-butter','trimmings-tallow','bubbles','particles','tile-drop','cone-refraction','page-peel','crumble','cube-assembly','ripple-refraction','caustics','glass-orb','crystal-clear-water','paper-swirl','heat-shimmer-ember','frost-growth','photon-torpedo','bullet-holes','pxf-distort','obamify'];
   const PAIRS = [[milkC, butC], [trimC, talC], [bub_srcC, bub_dstC], [par_srcC, par_dstC], [td_srcC, td_dstC],
-                 [cone_srcC, cone_dstC], [peel_srcC, peel_dstC], [crumble_srcC, crumble_dstC], [cube_srcC, cube_dstC], [rip_srcC, rip_dstC], [cau_srcC, cau_dstC], [orb_srcC, orb_dstC], [chr_srcC, chr_dstC], [psw_srcC, psw_dstC], [emb_srcC, emb_dstC], [frz_srcC, frz_dstC], [pt_srcC, pt_dstC], [bh_srcC, bh_dstC]].concat(PXM.map(m => [m.srcC, m.dstC]));
-  const NOTES = ['', '', '', '', 'Gentle / Cranked', 'Four glass modes', 'Adjustable angle', '', 'Five modes', 'Pond view', 'Refracting water', 'Ray-traced glass', 'Clear water', '3D paper, down the drain', 'Burns upward', 'Ice creeps in', 'Fired from you', 'Shot to bits'].concat(PXM.map(m => m.note));
+                 [cone_srcC, cone_dstC], [peel_srcC, peel_dstC], [crumble_srcC, crumble_dstC], [cube_srcC, cube_dstC], [rip_srcC, rip_dstC], [cau_srcC, cau_dstC], [orb_srcC, orb_dstC], [chr_srcC, chr_dstC], [psw_srcC, psw_dstC], [emb_srcC, emb_dstC], [frz_srcC, frz_dstC], [pt_srcC, pt_dstC], [bh_srcC, bh_dstC]].concat(PXM.map(m => [m.srcC, m.dstC])).concat(OBM.map(m => [m.srcC, m.dstC]));
+  const NOTES = ['', '', '', '', 'Gentle / Cranked', 'Four glass modes', 'Adjustable angle', '', 'Five modes', 'Pond view', 'Refracting water', 'Ray-traced glass', 'Clear water', '3D paper, down the drain', 'Burns upward', 'Ice creeps in', 'Fired from you', 'Shot to bits'].concat(PXM.map(m => m.note)).concat(OBM.map(m => m.note));
 
   const anyRunning = () => KEYS.some(k => TRANSITIONS[k].running);
   let view = 'grid';
@@ -7517,7 +7766,11 @@ document.getElementById('alphaWarnClose').addEventListener('click', () => {
     back(); x.drawImage(A, 0, 0, w, h);
     const R = rng(1000 + i * 77);
     const reveal = (pathFn) => { x.save(); x.beginPath(); pathFn(); x.clip(); back(); x.drawImage(B, 0, 0, w, h); x.restore(); };
-    if (i >= 18) {                                               // PxF transitions: a real frame from the engine
+    if (i === 19) {                                              // Obamify: a mid-flight frame from the real engine
+      const tc = obThumb(w, h); if (tc) { x.clearRect(0, 0, w, h); x.drawImage(tc, 0, 0); } else paintSplit(x, w, h, A, B, back);
+      return;
+    }
+    if (i === 18) {                                               // PxF transitions: a real frame from the engine
       const tc = pxThumb(w, h); if (tc) { x.clearRect(0, 0, w, h); x.drawImage(tc, 0, 0); } else paintSplit(x, w, h, A, B, back);
       return;
     }
