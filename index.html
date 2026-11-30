@@ -780,6 +780,7 @@
     bulletHoles:  () => 5.0 / (sv('bhSpeed', 100) / 100),
     paperSwirl:   () => (document.querySelector('.pswstyle.pswstyle-active[data-mode="2"]') ? 2.5 : 2.3) / (sv('pswSpeed', 100) / 100),
     caustics:     () => 4.2 / (sv('cauSpeed', 100) / 100),
+    blackHole:    () => 4.0 / (sv('bk0Speed', 100) / 100),
     obamify:      () => 6.0 / (sv('ob0Speed', 100) / 100),
     pxfDistort:   () => (PXMODES.find(x => x.id === glMode('pxmode')) || PXMODES[0]).base / (sv('px0Speed', 100) / 100),
   };
@@ -6148,7 +6149,7 @@ const OBM = [{ key: 'obamify', title: 'OBAMIFY VORONOI SHUFFLE', pre: 'ob0', not
 OBM.forEach((m, i) => {
   m.n = 20 + i; m.srcC = mkc(RW, RH); m.dstC = mkc(RW, RH); m.recC = mkc(RW, RH); m.recCtx = m.recC.getContext('2d');
   const row = (id, label, min, max, step, val, unit) => '<div style="display:flex;align-items:center;gap:10px;"><span style="font-size:10px;color:var(--color-text-tertiary);width:92px;text-align:right;">' + label + '</span><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + val + '" style="width:180px;"><span id="' + id + 'Val" data-unit="' + unit + '" style="font-size:11px;color:var(--color-text-secondary);min-width:44px;">' + val + unit + '</span></div>';
-  const sel = (id, label, opts, dflt) => '<div style="display:flex;align-items:center;gap:10px;"><span style="font-size:10px;color:var(--color-text-tertiary);width:92px;text-align:right;">' + label + '</span><select id="' + id + '" style="font-size:12px;padding:3px 6px;width:180px;">' + opts.map(o => '<option value="' + o[0] + '"' + (o[0] === dflt ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>';
+  const sel = (id, label, opts, dflt) => '<div style="display:flex;align-items:center;gap:10px;"><span style="font-size:10px;color:var(--color-text-tertiary);width:92px;text-align:right;">' + label + '</span><select id="' + id + '" style="font-size:12px;padding:3px 6px;width:180px;">' + opts.map(o => '<option value="' + o[0] + '"' + (String(o[0]) === String(dflt) ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>';
   const html = '<div style="margin-bottom:14px;"><p style="font-size:11px;font-weight:500;letter-spacing:.1em;color:var(--color-text-secondary);text-align:center;margin:0 0 6px;">' + m.title + '</p>' +
     '<canvas id="c' + m.n + '" width="3840" height="2160" style="display:block;width:100%;height:auto;border-radius:8px;border:.5px solid var(--color-border-tertiary);"></canvas>' +
     '<div style="display:flex;gap:8px;justify-content:center;margin-top:8px;"><button id="btn' + m.n + 'p" style="font-size:12px;padding:7px 20px;">▶ Play</button><button id="btn' + m.n + 'r" style="font-size:12px;padding:7px 20px;border-color:#e05555;color:#e05555;">⏺ Record 1080p</button></div>' +
@@ -6158,6 +6159,7 @@ OBM.forEach((m, i) => {
     row(m.pre + 'Prox', 'Stay close', 0, 40, 1, 9, '') +
     sel(m.pre + 'Qual', 'Matching', [[16, 'Fast'], [48, 'Normal'], [128, 'Best (slower to start)']], '48') +
     row(m.pre + 'Settle', 'Settle to real B', 0, 100, 1, 100, '%') +
+    row(m.pre + 'Hd', 'HD fade-in', 4, 60, 1, 30, '%') +
     '</div>' +
     '<p style="text-align:center;margin:14px 0 0;font-size:10px;color:var(--color-text-tertiary);">Works best when A and B share a layout (face to face, horizon to horizon). Try lining up the eyes.</p></div>';
   document.getElementById('status').insertAdjacentHTML('beforebegin', html);
@@ -6291,7 +6293,7 @@ function obPrepare(force) {                              // read the controls, m
   const NY = k * Math.max(8, Math.round(NX * RH / RW / k)), NXc = NX / k, NYc = NY / k;
   const perPx = +(document.getElementById(pre + 'Qual') || { value: 48 }).value, prox = sl('Prox', 9);
   const r = obGetAssign(m.srcC, m.dstC, NXc, NYc, prox, force ? force.perPx : perPx);              // the match itself is always at ≤128 across
-  const P = { NX, NY, k, settle: sl('Settle', 100) / 100, dur: OB_BASE_SECS / (sl('Speed', 100) / 100) };
+  const P = { NX, NY, k, settle: sl('Settle', 100) / 100, hd: sl('Hd', 30) / 100, dur: OB_BASE_SECS / (sl('Speed', 100) / 100) };
   P.S = obSim(NXc, NYc, r.assign, P.dur); const nc = P.S.n, n = nc * k * k; P.n = n;
   const A = new Float32Array(n * 4), B = new Float32Array(n * 4), dst = new Float32Array(n * 2);
   const colA = k > 1 ? obSample(m.srcC, NX, NY) : r.colA, colB = k > 1 ? obSample(m.dstC, NX, NY) : r.colB;
@@ -6341,7 +6343,7 @@ function runObm(onDone, only) {
     obDraw(P, p); const g = m.recCtx; g.clearRect(0, 0, RW, RH);
     if (p < .08) g.drawImage(m.srcC, 0, 0);                                         // fade in from the real picture A, so there is no jump to the blocky version
     g.globalAlpha = ss(0, .06, p); g.drawImage(OB.cv, 0, 0);
-    if (P.settle > 0 && p > .9) { g.globalAlpha = ss(.9, 1, p) * P.settle; g.drawImage(m.dstC, 0, 0); }   // and out to the real picture B
+    if (P.settle > 0 && p > 1 - P.hd) { const t = Math.min(1, (p - (1 - P.hd)) / P.hd); g.globalAlpha = t * t * t * (t * (t * 6 - 15) + 10) * P.settle; g.drawImage(m.dstC, 0, 0); }   // the real picture B eases in over the last stretch (smootherstep), so the blocks sharpen gradually instead of snapping to HD
     g.globalAlpha = 1; show();
   };
   if (only != null) { frame(only); return; }
@@ -6372,6 +6374,123 @@ function obThumb(w, h) {                                 // gallery card: a mid-
   up('pos', new Float32Array(n * 2), 2, pg.a.aPos); up('dst', dst, 2, pg.a.aDst); up('a', A, 4, pg.a.aA); up('b', B, 4, pg.a.aB); P.pos = new Float32Array(n * 2); P.dst = dst;
   obDraw(P, .5);
   const c = obThumb.c || (obThumb.c = document.createElement('canvas')); c.width = w; c.height = h; const x = c.getContext('2d'); x.clearRect(0, 0, w, h); x.drawImage(OB.cv, 0, 0, w, h); return c;
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// BLACK HOLE
+// A hole opens in the picture. Its gravity bends A into an Einstein ring (a lens, so the cheap version is one distortion formula), twists it
+// and sucks it in until the horizon covers the whole frame. At the midpoint there is a flash at the singularity, and B comes back out of
+// the hole the other way round: the same lens and swirl, played backwards.
+// ══════════════════════════════════════════════════════════════════════════
+const BKM = [{ key: 'blackHole', title: 'BLACK HOLE', pre: 'bk0', note: 'A bends into a ring, then B comes out' }];
+BKM.forEach((m, i) => {
+  m.n = 21 + i; m.srcC = mkc(RW, RH); m.dstC = mkc(RW, RH); m.recC = mkc(RW, RH); m.recCtx = m.recC.getContext('2d');
+  const row = (id, label, min, max, step, val, unit) => '<div style="display:flex;align-items:center;gap:10px;"><span style="font-size:10px;color:var(--color-text-tertiary);width:78px;text-align:right;">' + label + '</span><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + val + '" style="width:180px;"><span id="' + id + 'Val" data-unit="' + unit + '" style="font-size:11px;color:var(--color-text-secondary);min-width:44px;">' + val + unit + '</span></div>';
+  const html = '<div style="margin-bottom:14px;"><p style="font-size:11px;font-weight:500;letter-spacing:.1em;color:var(--color-text-secondary);text-align:center;margin:0 0 6px;">' + m.title + '</p>' +
+    '<canvas id="c' + m.n + '" width="3840" height="2160" style="display:block;width:100%;height:auto;border-radius:8px;border:.5px solid var(--color-border-tertiary);"></canvas>' +
+    '<div style="display:flex;gap:8px;justify-content:center;margin-top:8px;"><button id="btn' + m.n + 'p" style="font-size:12px;padding:7px 20px;">▶ Play</button><button id="btn' + m.n + 'r" style="font-size:12px;padding:7px 20px;border-color:#e05555;color:#e05555;">⏺ Record 1080p</button></div>' +
+    '<div style="display:flex;flex-direction:column;gap:6px;align-items:center;margin-top:10px;">' +
+    row(m.pre + 'Speed', 'Speed', 40, 200, 1, 100, '%') + row(m.pre + 'Size', 'Hole size', 40, 200, 1, 100, '%') + row(m.pre + 'Lens', 'Lensing', 0, 200, 1, 100, '%') +
+    row(m.pre + 'Spin', 'Swirl', 0, 200, 1, 100, '%') + row(m.pre + 'Glow', 'Glow', 0, 200, 1, 100, '%') + row(m.pre + 'X', 'Hole X', 0, 100, 1, 50, '%') + row(m.pre + 'Y', 'Hole Y', 0, 100, 1, 50, '%') +
+    '</div></div>';
+  document.getElementById('status').insertAdjacentHTML('beforebegin', html);
+  m.ctx = document.getElementById('c' + m.n).getContext('2d');
+  document.querySelectorAll('[id^="' + m.pre + '"][data-unit]').forEach(sp => { const sl = document.getElementById(sp.id.slice(0, -3)); const up = () => { sp.textContent = (+sl.value) + sp.dataset.unit; }; sl.addEventListener('input', up); up(); });
+});
+const BK = { gl: null, cv: null, ok: null, pg: null };
+const BK_VS = `#version 300 es
+out vec2 vUv; void main(){ vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1)) * 2. - 1.; vUv = vec2(c.x * .5 + .5, .5 - c.y * .5); gl_Position = vec4(c, 0., 1.); }`;
+const BK_FS = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform sampler2D uA, uB; uniform float uP, uAsp, uSize, uLens, uSpin, uGlow; uniform vec2 uCen;
+float ss(float a, float b, float x){ float t = clamp((x - a) / (b - a), 0., 1.); return t * t * (3. - 2. * t); }
+void main(){
+  bool second = uP >= .5;
+  float s = second ? ss(0., 1., 1. - (uP - .5) * 2.) : ss(0., 1., uP * 2.);       // how strongly the hole is working on the picture
+  float s1 = second ? 1. - (uP - .5) * 2. : uP * 2.;
+  vec2 dv = (vUv - uCen) * vec2(uAsp, 1.); float r = length(dv); vec2 dir = dv / max(r, 1e-5);
+  float cover = length(max(uCen, 1. - uCen) * vec2(uAsp, 1.)) * 1.15;
+  float rh = uSize * .07 * ss(0., .75, s1) + cover * ss(.8, 1., s1);                // horizon: grows, then swallows the frame
+  float te = (.09 + .22 * s) * uSize * uLens;                                       // Einstein radius
+  // swirl first (stronger near the hole), then the lens, then everything is drawn in towards the middle
+  float ang = (second ? -1. : 1.) * uSpin * 2.6 * s * s * (.28 / (r + .1));
+  float ca = cos(ang), sa = sin(ang); vec2 d2 = vec2(ca * dir.x - sa * dir.y, sa * dir.x + ca * dir.y);
+  float rl = r - te * te / max(r, .02);                                             // thin-lens: source position for an image at radius r
+  rl *= 1. + 3.2 * s * s;                                                           // inflow: the picture is pulled towards the hole
+  vec2 suv = uCen + d2 * rl / vec2(uAsp, 1.);
+  vec4 c = second ? texture(uB, suv) : texture(uA, suv);
+  vec3 col = c.rgb * c.a; float al = c.a;
+  col *= smoothstep(rh, rh * 2.4 + .01, r);                                         // redshift: dims towards the horizon
+  float inside = 1. - smoothstep(rh * .985, rh, r); col *= 1. - inside; al = max(al, inside * step(.001, s1));
+  float rr = rh * 1.14, w = max(rh * .1, .004);
+  float ring = exp(-pow((r - rr) / w, 2.)); float halo = exp(-pow((r - rr) / (w * 5.), 2.)) * .35;
+  float ph = atan(dir.y, dir.x) - (second ? -1. : 1.) * uP * 14.;
+  float dop = .65 + .35 * cos(ph);                                                  // one side of the disc runs brighter, as if it were spinning
+  vec3 hot = mix(vec3(1., .55, .2), vec3(1., .93, .8), ring);
+  float flash = exp(-pow((uP - .5) / .045, 2.));
+  col += hot * (ring * 1.5 * dop + halo) * uGlow * ss(0., .25, s1) * (1. - ss(.8, .92, s1)) * step(.001, s1);   // the ring slips off the screen as the horizon swallows it
+  col += vec3(1., .85, .65) * flash * uGlow * exp(-r * 3.2) * 1.3;
+  al = clamp(max(al, max(max(col.r, col.g), col.b)), 0., 1.);
+  o = vec4(col, al);
+}`;
+function bkInit() {
+  if (BK.ok !== null) return BK.ok;
+  try {
+    const cv = document.createElement('canvas'); cv.width = RW; cv.height = RH;
+    const gl = cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL 2 is not available');
+    const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(o)); return o; };
+    const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, BK_VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, BK_FS)); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
+    p.u = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const nm = gl.getActiveUniform(p, i).name; p.u[nm] = gl.getUniformLocation(p, nm); }
+    BK.gl = gl; BK.cv = cv; BK.pg = p; BK.vao = gl.createVertexArray(); BK.tex = [gl.createTexture(), gl.createTexture()]; BK.ok = true;
+    cv.addEventListener('webglcontextlost', e => { e.preventDefault(); BK.ok = null; });
+  } catch (e) { BK.ok = false; reportProblem('Black Hole needs WebGL 2: ' + (e.message || e), 'error'); }
+  return BK.ok;
+}
+function bkPrepare() {                                   // upload A and B, read the controls
+  const m = BKM[0], gl = BK.gl, sl = (s, d) => glSl(m.pre + s, d);
+  [m.srcC, m.dstC].forEach((c, i) => {
+    gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, BK.tex[i]);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  });
+  return { dur: 4.0 / (sl('Speed', 100) / 100), size: sl('Size', 100) / 100, lens: sl('Lens', 100) / 100, spin: sl('Spin', 100) / 100, glow: sl('Glow', 100) / 100, cx: sl('X', 50) / 100, cy: 1 - sl('Y', 50) / 100 };
+}
+function bkDraw(P, p) {
+  const gl = BK.gl, pg = BK.pg; gl.bindVertexArray(BK.vao); gl.useProgram(pg); gl.viewport(0, 0, RW, RH); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+  gl.uniform1i(pg.u.uA, 0); gl.uniform1i(pg.u.uB, 1); gl.uniform1f(pg.u.uP, p); gl.uniform1f(pg.u.uAsp, RW / RH); gl.uniform1f(pg.u.uSize, P.size); gl.uniform1f(pg.u.uLens, P.lens);
+  gl.uniform1f(pg.u.uSpin, P.spin); gl.uniform1f(pg.u.uGlow, P.glow); gl.uniform2f(pg.u.uCen, P.cx, 1 - P.cy);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+function runBlk(onDone, only) {
+  const m = BKM[0];
+  if (!bkInit()) { if (onDone) onDone(() => {}); return; }
+  const P = bkPrepare();
+  const show = () => { m.ctx.clearRect(0, 0, W, H); m.ctx.drawImage(m.recC, 0, 0, W, H); };
+  const frame = p => { bkDraw(P, p); const g = m.recCtx; g.clearRect(0, 0, RW, RH); g.drawImage(BK.cv, 0, 0); show(); };
+  if (only != null) { frame(only); return; }
+  PLAYER.hooks.length = 0;
+  let el = 0, lastT = null;
+  function frm(ts) {
+    if (!lastT) lastT = ts;
+    el += Math.min((ts - lastT) / 1000, 0.05); lastT = ts;
+    if (el >= P.dur) {
+      m.recCtx.clearRect(0, 0, RW, RH); m.recCtx.drawImage(m.dstC, 0, 0); show();
+      const reset = () => { m.recCtx.clearRect(0, 0, RW, RH); m.recCtx.drawImage(m.srcC, 0, 0); show(); };
+      onDone ? onDone(reset) : setTimeout(reset, 1600);
+      return;
+    }
+    frame(el / P.dur); requestAnimationFrame(frm);
+  }
+  requestAnimationFrame(frm);
+}
+function bkThumb(w, h) {                                 // gallery card: A halfway into the ring
+  if (!bkInit()) return null;
+  const P = bkPrepare(); bkDraw(P, .3);
+  const c = bkThumb.c || (bkThumb.c = document.createElement('canvas')); c.width = w; c.height = h; const x = c.getContext('2d'); x.clearRect(0, 0, w, h); x.drawImage(BK.cv, 0, 0, w, h); return c;
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -6567,6 +6686,15 @@ const TRANSITIONS = {
     recordFilename: 'obamify-voronoi',
     playBtnId:      'btn20p',
     recBtnId:       'btn20r',
+    padSecs:        0,
+    running:        false,
+  },
+  blackHole: {
+    runFn:          runBlk,
+    recCanvas:      BKM[0].recC,
+    recordFilename: 'black-hole',
+    playBtnId:      'btn21p',
+    recBtnId:       'btn21r',
     padSecs:        0,
     running:        false,
   },
@@ -7290,6 +7418,18 @@ function registerTransition(key) {
     });
   });
 
+  // Dropdowns — same hover + Backspace reset (back to the option marked selected, or the first). After a pick with the mouse the dropdown lets go of
+  // the keyboard, so Space goes straight back to playing the open transition.
+  let lastKey = 0; document.addEventListener('keydown', () => { lastKey = performance.now(); }, true);
+  document.querySelectorAll('select').forEach(sel => {
+    sel.title = 'Hover + Backspace to reset';
+    watch(sel, () => {
+      const d = Array.from(sel.options).findIndex(o => o.defaultSelected); sel.selectedIndex = d >= 0 ? d : 0;
+      sel.dispatchEvent(new Event('input', { bubbles: true })); sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    sel.addEventListener('change', () => { if (performance.now() - lastKey > 400) sel.blur(); });
+  });
+
   // Button-group pickers — hovering any button in the group resets the
   // whole group's selection to its default preset.
   function watchGroup(selector, isDefault) {
@@ -7353,7 +7493,7 @@ const SCENES = [
   { key: 'frostGrow',        src: frz_srcC,    dst: frz_dstC,    rec: recC16, recCtx: recCtx16, ctx: ctx16 },
   { key: 'photonTorpedo',    src: pt_srcC,     dst: pt_dstC,     rec: recC17, recCtx: recCtx17, ctx: ctx17 },
   { key: 'bulletHoles',      src: bh_srcC,     dst: bh_dstC,     rec: recC18, recCtx: recCtx18, ctx: ctx18, resetT: true },
-].concat(PXM.map(m => ({ key: m.key, src: m.srcC, dst: m.dstC, rec: m.recC, recCtx: m.recCtx, ctx: m.ctx, defA: drawPxA, defB: drawPxB }))).concat(OBM.map(m => ({ key: m.key, src: m.srcC, dst: m.dstC, rec: m.recC, recCtx: m.recCtx, ctx: m.ctx, defA: drawPxA, defB: drawPxB })));
+].concat(PXM.map(m => ({ key: m.key, src: m.srcC, dst: m.dstC, rec: m.recC, recCtx: m.recCtx, ctx: m.ctx, defA: drawPxA, defB: drawPxB }))).concat(OBM.map(m => ({ key: m.key, src: m.srcC, dst: m.dstC, rec: m.recC, recCtx: m.recCtx, ctx: m.ctx, defA: drawPxA, defB: drawPxB }))).concat(BKM.map(m => ({ key: m.key, src: m.srcC, dst: m.dstC, rec: m.recC, recCtx: m.recCtx, ctx: m.ctx, defA: drawPxA, defB: drawPxB })));
 // Splash and Solidify keep their own screen-size (W×H) scenes: milk→butter and trimmings→tallow.
 const SCREEN_SRC = [milkC, trimC], SCREEN_DST = [butC, talC];
 const ALL_SRC = SCREEN_SRC.concat(SCENES.map(c => c.src));
@@ -7689,11 +7829,11 @@ document.getElementById('alphaWarnClose').addEventListener('click', () => {
 // every transition's own markup, canvas and buttons are untouched.
 // ══════════════════════════════════════════════════════════════════════════
 (function initGallery() {
-  const KEYS  = ['splash','solidify','bubbles','particles','tileDrop','coneRefraction','pagePeel','crumble','cubeAssembly','rippleRefraction','caustics','glassOrb','liquidChrome','paperSwirl','emberBurn','frostGrow','photonTorpedo','bulletHoles','pxfDistort','obamify'];
-  const SLUGS = ['milk-butter','trimmings-tallow','bubbles','particles','tile-drop','cone-refraction','page-peel','crumble','cube-assembly','ripple-refraction','caustics','glass-orb','crystal-clear-water','paper-swirl','heat-shimmer-ember','frost-growth','photon-torpedo','bullet-holes','pxf-distort','obamify'];
+  const KEYS  = ['splash','solidify','bubbles','particles','tileDrop','coneRefraction','pagePeel','crumble','cubeAssembly','rippleRefraction','caustics','glassOrb','liquidChrome','paperSwirl','emberBurn','frostGrow','photonTorpedo','bulletHoles','pxfDistort','obamify','blackHole'];
+  const SLUGS = ['milk-butter','trimmings-tallow','bubbles','particles','tile-drop','cone-refraction','page-peel','crumble','cube-assembly','ripple-refraction','caustics','glass-orb','crystal-clear-water','paper-swirl','heat-shimmer-ember','frost-growth','photon-torpedo','bullet-holes','pxf-distort','obamify','black-hole'];
   const PAIRS = [[milkC, butC], [trimC, talC], [bub_srcC, bub_dstC], [par_srcC, par_dstC], [td_srcC, td_dstC],
-                 [cone_srcC, cone_dstC], [peel_srcC, peel_dstC], [crumble_srcC, crumble_dstC], [cube_srcC, cube_dstC], [rip_srcC, rip_dstC], [cau_srcC, cau_dstC], [orb_srcC, orb_dstC], [chr_srcC, chr_dstC], [psw_srcC, psw_dstC], [emb_srcC, emb_dstC], [frz_srcC, frz_dstC], [pt_srcC, pt_dstC], [bh_srcC, bh_dstC]].concat(PXM.map(m => [m.srcC, m.dstC])).concat(OBM.map(m => [m.srcC, m.dstC]));
-  const NOTES = ['', '', '', '', 'Gentle / Cranked', 'Four glass modes', 'Adjustable angle', '', 'Five modes', 'Pond view', 'Refracting water', 'Ray-traced glass', 'Clear water', '3D paper, down the drain', 'Burns upward', 'Ice creeps in', 'Fired from you', 'Shot to bits'].concat(PXM.map(m => m.note)).concat(OBM.map(m => m.note));
+                 [cone_srcC, cone_dstC], [peel_srcC, peel_dstC], [crumble_srcC, crumble_dstC], [cube_srcC, cube_dstC], [rip_srcC, rip_dstC], [cau_srcC, cau_dstC], [orb_srcC, orb_dstC], [chr_srcC, chr_dstC], [psw_srcC, psw_dstC], [emb_srcC, emb_dstC], [frz_srcC, frz_dstC], [pt_srcC, pt_dstC], [bh_srcC, bh_dstC]].concat(PXM.map(m => [m.srcC, m.dstC])).concat(OBM.map(m => [m.srcC, m.dstC])).concat(BKM.map(m => [m.srcC, m.dstC]));
+  const NOTES = ['', '', '', '', 'Gentle / Cranked', 'Four glass modes', 'Adjustable angle', '', 'Five modes', 'Pond view', 'Refracting water', 'Ray-traced glass', 'Clear water', '3D paper, down the drain', 'Burns upward', 'Ice creeps in', 'Fired from you', 'Shot to bits'].concat(PXM.map(m => m.note)).concat(OBM.map(m => m.note)).concat(BKM.map(m => m.note));
 
   const anyRunning = () => KEYS.some(k => TRANSITIONS[k].running);
   let view = 'grid';
@@ -7766,6 +7906,10 @@ document.getElementById('alphaWarnClose').addEventListener('click', () => {
     back(); x.drawImage(A, 0, 0, w, h);
     const R = rng(1000 + i * 77);
     const reveal = (pathFn) => { x.save(); x.beginPath(); pathFn(); x.clip(); back(); x.drawImage(B, 0, 0, w, h); x.restore(); };
+    if (i === 20) {                                              // Black hole: A halfway into the ring
+      const tc = bkThumb(w, h); if (tc) { x.clearRect(0, 0, w, h); x.drawImage(tc, 0, 0); } else paintSplit(x, w, h, A, B, back);
+      return;
+    }
     if (i === 19) {                                              // Obamify: a mid-flight frame from the real engine
       const tc = obThumb(w, h); if (tc) { x.clearRect(0, 0, w, h); x.drawImage(tc, 0, 0); } else paintSplit(x, w, h, A, B, back);
       return;
