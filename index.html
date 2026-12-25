@@ -780,7 +780,7 @@
     bulletHoles:  () => 5.0 / (sv('bhSpeed', 100) / 100),
     paperSwirl:   () => (document.querySelector('.pswstyle.pswstyle-active[data-mode="2"]') ? 2.5 : 2.3) / (sv('pswSpeed', 100) / 100),
     caustics:     () => 4.2 / (sv('cauSpeed', 100) / 100),
-    blackHole:    () => 4.0 / (sv('bk0Speed', 100) / 100),
+    blackHole:    () => 2.6 / (sv('bk0Speed', 100) / 100),
     obamify:      () => 6.0 / (sv('ob0Speed', 100) / 100),
     pxfDistort:   () => (PXMODES.find(x => x.id === glMode('pxmode')) || PXMODES[0]).base / (sv('px0Speed', 100) / 100),
   };
@@ -6406,31 +6406,37 @@ in vec2 vUv; out vec4 o;
 uniform sampler2D uA, uB; uniform float uP, uAsp, uSize, uLens, uSpin, uGlow; uniform vec2 uCen;
 float ss(float a, float b, float x){ float t = clamp((x - a) / (b - a), 0., 1.); return t * t * (3. - 2. * t); }
 void main(){
-  bool second = uP >= .5;
-  float s = second ? ss(0., 1., 1. - (uP - .5) * 2.) : ss(0., 1., uP * 2.);       // how strongly the hole is working on the picture
-  float s1 = second ? 1. - (uP - .5) * 2. : uP * 2.;
+  // The lens ring opens from the middle and sweeps outwards across the picture. Outside the ring you still see A, bent and dragged by gravity.
+  // Inside it you see B: the far side of the sky, shown backwards and crushed round the black hole's horizon, the way a real lens shows the
+  // sky behind it. The ring runs past the screen edge (so B is all there is), then the hole closes up and B relaxes back to normal.
+  // Timing is a mountain: the ring races out and slows as it reaches the frame, the hole lingers, then eases open and snaps shut.
   vec2 dv = (vUv - uCen) * vec2(uAsp, 1.); float r = length(dv); vec2 dir = dv / max(r, 1e-5);
-  float cover = length(max(uCen, 1. - uCen) * vec2(uAsp, 1.)) * 1.15;
-  float rh = uSize * .07 * ss(0., .75, s1) + cover * ss(.8, 1., s1);                // horizon: grows, then swallows the frame
-  float te = (.09 + .22 * s) * uSize * uLens;                                       // Einstein radius
-  // swirl first (stronger near the hole), then the lens, then everything is drawn in towards the middle
-  float ang = (second ? -1. : 1.) * uSpin * 2.6 * s * s * (.28 / (r + .1));
+  float cover = length(max(uCen, 1. - uCen) * vec2(uAsp, 1.));
+  float x1 = clamp(uP / .55, 0., 1.), x2 = clamp((uP - .55) / .45, 0., 1.);
+  float te = cover * 1.4 * uSize * (1. - (1. - x1) * (1. - x1));                    // Einstein ring radius: fast out, slow arrival
+  float sh = 1. - x2 * x2;                                                          // slow to start closing, fast to finish
+  float rh = (.4 * te * sh) * uLens;                                                // event horizon (black core)
+  float w = sh;                                                                     // how much the picture is bent at all
+  float ang = uSpin * .7 * (.2 / (r + .1)) * w * smoothstep(0., .1, uP);            // a little frame-dragging twist
   float ca = cos(ang), sa = sin(ang); vec2 d2 = vec2(ca * dir.x - sa * dir.y, sa * dir.x + ca * dir.y);
-  float rl = r - te * te / max(r, .02);                                             // thin-lens: source position for an image at radius r
-  rl *= 1. + 3.2 * s * s;                                                           // inflow: the picture is pulled towards the hole
-  vec2 suv = uCen + d2 * rl / vec2(uAsp, 1.);
-  vec4 c = second ? texture(uB, suv) : texture(uA, suv);
+  // outside the ring: A, thin-lens bent (source radius r - te^2/r, so the picture right at the ring is the middle of A, blown up)
+  vec2 ouv = mix(vUv, uCen + d2 * (r - te * te / max(r, .02)) / vec2(uAsp, 1.), w);
+  vec4 cA = texture(uA, ouv);
+  // inside the ring: B, from the far side. At the horizon you see the very edge of B, at the ring you see its middle, so the two meet cleanly
+  float t = clamp((r - rh) / max(te - rh, 1e-4), 0., 1.);
+  vec2 iuv = mix(vUv, uCen - d2 * (cover * pow(1. - t, 1.4)) / vec2(uAsp, 1.), w);
+  vec4 cB = texture(uB, iuv);
+  float inRing = 1. - smoothstep(te * .995, te * 1.005 + .0008, r);
+  vec4 c = mix(cA, cB, inRing);
   vec3 col = c.rgb * c.a; float al = c.a;
-  col *= smoothstep(rh, rh * 2.4 + .01, r);                                         // redshift: dims towards the horizon
-  float inside = 1. - smoothstep(rh * .985, rh, r); col *= 1. - inside; al = max(al, inside * step(.001, s1));
-  float rr = rh * 1.14, w = max(rh * .1, .004);
-  float ring = exp(-pow((r - rr) / w, 2.)); float halo = exp(-pow((r - rr) / (w * 5.), 2.)) * .35;
-  float ph = atan(dir.y, dir.x) - (second ? -1. : 1.) * uP * 14.;
-  float dop = .65 + .35 * cos(ph);                                                  // one side of the disc runs brighter, as if it were spinning
-  vec3 hot = mix(vec3(1., .55, .2), vec3(1., .93, .8), ring);
-  float flash = exp(-pow((uP - .5) / .045, 2.));
-  col += hot * (ring * 1.5 * dop + halo) * uGlow * ss(0., .25, s1) * (1. - ss(.8, .92, s1)) * step(.001, s1);   // the ring slips off the screen as the horizon swallows it
-  col += vec3(1., .85, .65) * flash * uGlow * exp(-r * 3.2) * 1.3;
+  col *= smoothstep(rh, rh * 1.6 + .004, r);                                        // redshift: dims into the horizon
+  float inside = (1. - smoothstep(rh * .985, rh, r)) * smoothstep(.003, .02, uP * (1. - uP) * 4.); col *= 1. - inside; al = max(al, inside);
+  float on = smoothstep(.004, .06, uP) * (1. - smoothstep(.93, 1., uP));
+  float w1 = max(te * .012, .003), rr = rh * 1.05, w2 = max(rh * .035, .003);
+  float ringE = exp(-pow((r - te) / w1, 2.)) * (1. - smoothstep(.85, 1., x1 * 1. + x2));  // the Einstein ring: a bright edge riding out across the picture
+  float ringH = exp(-pow((r - rr) / w2, 2.)) + exp(-pow((r - rr) / (w2 * 6.), 2.)) * .3;
+  float dop = .6 + .4 * cos(atan(dir.y, dir.x) - uP * 10.);                         // one side runs brighter, as if the disc were spinning
+  col += mix(vec3(1., .55, .2), vec3(1., .93, .8), .6) * (ringE * 1.1 + ringH * 1.6 * dop) * uGlow * on;
   al = clamp(max(al, max(max(col.r, col.g), col.b)), 0., 1.);
   o = vec4(col, al);
 }`;
@@ -6457,7 +6463,7 @@ function bkPrepare() {                                   // upload A and B, read
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   });
-  return { dur: 4.0 / (sl('Speed', 100) / 100), size: sl('Size', 100) / 100, lens: sl('Lens', 100) / 100, spin: sl('Spin', 100) / 100, glow: sl('Glow', 100) / 100, cx: sl('X', 50) / 100, cy: 1 - sl('Y', 50) / 100 };
+  return { dur: 2.6 / (sl('Speed', 100) / 100), size: sl('Size', 100) / 100, lens: sl('Lens', 100) / 100, spin: sl('Spin', 100) / 100, glow: sl('Glow', 100) / 100, cx: sl('X', 50) / 100, cy: 1 - sl('Y', 50) / 100 };
 }
 function bkDraw(P, p) {
   const gl = BK.gl, pg = BK.pg; gl.bindVertexArray(BK.vao); gl.useProgram(pg); gl.viewport(0, 0, RW, RH); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
